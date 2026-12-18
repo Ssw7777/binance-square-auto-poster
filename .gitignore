@@ -1,0 +1,34 @@
+# Secrets
+keys.env
+llm.env
+x-*.env
+.env
+.env.*
+!.env.example
+
+# Runtime state / generated data
+state.json
+posts.jsonl
+stats.json
+stats.log
+usage.json
+review-*.md
+review.json
+avoid.json
+campaigns.json
+campaigns.log
+news-seen.json
+post.log
+x-state.json
+x-sync.log
+x-to-square.log
+
+# Python / editor / OS
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

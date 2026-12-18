@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Square review at 09:30
+
+[Timer]
+OnCalendar=*-*-* 09:30:00
+Persistent=true
+Unit=square-review.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=Square posts dashboard (stdlib HTTP, local only)
+After=network-online.target
+
+[Service]
+Type=simple
+User=youruser
+Group=youruser
+WorkingDirectory=%h/square-auto
+Environment=SQUARE_DASH_PORT=8103
+# 如果数据目录不是 %h/square-auto，请设置：
+# Environment=SQUARE_AUTO_ROOT=/path/to/square-auto
+ExecStart=/usr/bin/python3 %h/square-auto/server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

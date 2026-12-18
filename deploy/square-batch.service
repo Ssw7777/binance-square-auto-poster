@@ -1,0 +1,10 @@
+[Unit]
+Description=Binance Square batch draft refill
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=%h/square-auto
+ExecStart=/usr/bin/python3 %h/square-auto/poster.py refill
+TimeoutStartSec=900

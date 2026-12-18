@@ -1,0 +1,10 @@
+[Unit]
+Description=Binance Square daily review (read-only)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=%h/square-auto
+ExecStart=/usr/bin/python3 %h/square-auto/review.py
+TimeoutStartSec=600

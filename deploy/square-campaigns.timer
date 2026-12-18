@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Binance Square campaigns daily at 09:40
+
+[Timer]
+OnCalendar=*-*-* 09:40:00
+Persistent=true
+Unit=square-campaigns.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Square poster every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=60s
+Unit=square-auto.service
+
+[Install]
+WantedBy=timers.target

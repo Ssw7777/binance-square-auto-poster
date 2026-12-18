@@ -1,0 +1,20 @@
+[Unit]
+Description=Binance Square auto poster (multi-account)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+Group=youruser
+WorkingDirectory=%h/square-auto
+Environment=SQ_CAP=12
+Environment=SQ_GAP=5400
+Environment=SQ_QUIET_START=1
+Environment=SQ_QUIET_END=7
+# 可选：按账号单独覆盖（格式：账号=换行/逗号分隔均可，多个用逗号）
+# Environment=SQ_ACC_GAP=acct1=10800,acct2=10800,acct3=10800
+# Environment=SQ_ACC_CAP=acct1=6,acct2=6,acct3=6
+# Environment=SQ_ACC_QUEUE=acct1=3,acct2=3,acct3=3
+ExecStart=/usr/bin/python3 %h/square-auto/poster.py tick
+TimeoutStartSec=900
