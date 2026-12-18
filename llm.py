@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""用 DeepSeek 按实时行情写广场文案（12 种格式轮换 · 长度与数据密度都浮动）
+"""用 DeepSeek 按实时行情写广场文案（13 种格式轮换 · 长度与数据密度都浮动）
 
 核心思路：
   - 不是每篇都堆数据，也不是每篇都写满
-  - 12 种格式轮换：观点流 / 段子 / 单点数据 / 双数据对比 / 提问 / 盘面复盘 /
-    清单式 / 对话体 / 时间线 / 自问自答 / 短句金句 / 反常识
+  - 13 种格式轮换：观点流 / 段子 / 单点数据 / 双数据对比 / 提问互动 / 盘面复盘 /
+    清单式 / 场景切入 / 时间线 / 自问自答 / 短句金句 / 反着看 / 新闻点评
   - 每种格式有自己的字数区间和数据预算，由批量提示词逐格指定
+  - 每条正文都会保留至少一个 $币种 标签，读者可以点击进入交易页面
 """
 from __future__ import annotations
 
@@ -132,6 +133,8 @@ def _clean(text: str) -> str:
 def _ok(text: str) -> bool:
     if not text or len(text) < 40 or len(text) > 340:
         return False
+    if not re.search(r"\$[A-Za-z][A-Za-z0-9]{1,15}", text):
+        return False
     if BAN_OPEN.match(text[:14]):
         return False
     if re.search(r"\d+\s*字\s*[)）]?\s*$", text):
@@ -158,6 +161,7 @@ def generate(coin: dict, ref: dict, style: str, ptype: str, recent_openers: list
         f"字数 {lo}~{hi} 字；全篇最多 {budget} 个数字。\n"
         f"语气：{STYLE_DESC.get(style, STYLE_DESC['data'])}\n{FEWSHOT}\n"
         f"数据（只用这些）：{data}\n"
+        f"必须在正文里原样写出 ${coin['base']}（带 $ 符号，这是可点击的币种标签，至少出现一次）。\n"
         f"别和这些开头像：{'；'.join(recent_openers[:4]) or '无'}\n"
         f"直接输出正文。"
     )
@@ -218,6 +222,7 @@ def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: lis
         f"硬要求：\n"
         f"- 除新闻格之外，{n} 条用不同币，不许重复；新闻格代号写 NEWS\n"
         f"- 整批最多一条新闻帖，其余都用币\n"
+        f"- 每条正文必须原样包含 $币种标签（如 $BTC），主角币至少出现一次；新闻格也要带一个相关的 $ 标签（如 $BTC/$ETH/$BNB），不能只写中文名\n"
         f"- 每格字数必须落在区间内，宁多勿少；写不够就补一个具体观察或一句反问，别用套话凑字\n"
         f"- 有的格子不需要数字，就一个都别用\n"
         f"- 金额统一万美元，不许出现 ¥；不要免责声明、不要提 AI\n"
@@ -257,6 +262,8 @@ def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: lis
         fmt = (m.group(2) or "").strip()[:12] or "post"
         if "新闻" in fmt or fmt.upper() in ("NEWS", "NEWS点评"):
             sym = "NEWS"
+        if sym != "NEWS" and not re.search(rf"\${re.escape(sym)}(?![A-Za-z0-9])", body, re.I):
+            continue
         out.append({"coin": sym, "type": fmt, "text": body})
         if len(out) >= n:
             break
