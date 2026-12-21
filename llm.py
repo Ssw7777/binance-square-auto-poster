@@ -56,6 +56,13 @@ BAN_WORDS = [
     "必涨", "翻倍", "梭哈", "抄底", "财富自由", "私信", "加V",
 ]
 
+STOCK_CONTEXT = (
+    "候选里的「美股」是 Binance bStocks 代币化证券：$ANTB=Anthropic（Claude 母公司）、"
+    "$SPCXB=SpaceX、$NVDAB=NVIDIA、$GOOGLB=Alphabet、$MSTRB=MicroStrategy、"
+    "$SOXLB/$SOXSB=半导体多/空 ETF、$QQQB=QQQ ETF。只写盘面和情绪，"
+    "不编造未提供的财报、估值或上市消息，不要描述成直接持股或 pre-IPO 股票。"
+)
+
 SYSTEM = (
     "你在币安广场发帖，号主是个普通散户，在群里跟人聊天那种感觉。"
     "说话口语、句子长短不一，会犹豫、会自嘲，不装专家，不喊单，不承诺收益，不写免责声明。"
@@ -160,8 +167,7 @@ def generate(coin: dict, ref: dict, style: str, ptype: str, recent_openers: list
         f"大盘：BTC {ref.get('BTC', 0):+.1f}%、BNB {ref.get('BNB', 0):+.1f}%，"
         f"上涨占比 {ref.get('up_pct', 0):.0f}%，中位数 {ref.get('median', 0):+.1f}%。"
     )
-    sector_note = ("这是美股/ETF 代币，按股票盘面讨论，可联系美股科技情绪；不要编造未提供的财报或新闻。\n"
-                   if coin.get("sector") == "美股" else "")
+    sector_note = (STOCK_CONTEXT + "\n") if coin.get("sector") == "美股" else ""
     user = (
         f"格式：{name} —— {desc}\n"
         f"字数 {lo}~{hi} 字；全篇最多 {budget} 个数字。\n"
@@ -193,7 +199,11 @@ def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: lis
         return []
 
     # 给美股/ETF 代币固定留位置，避免被成交额更高的加密币挤出候选表
-    stock_coins = [c for c in coins if c.get("sector") == "美股"][:9]
+    if focus:
+        stock_coins = [c for c in coins
+                       if c.get("sector") == "美股" and c["base"].upper() == focus.upper()][:1]
+    else:
+        stock_coins = [c for c in coins if c.get("sector") == "美股"][:4]
     other_coins = [c for c in coins if c.get("sector") != "美股"]
     table_coins = stock_coins + other_coins[:max(0, 16 - len(stock_coins))]
     has_stock = any(c.get("sector") == "美股" for c in table_coins)
@@ -248,7 +258,7 @@ def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: lis
         f"硬要求：\n"
         f"- 除新闻格之外，{n} 条用不同币，不许重复；新闻格代号写 NEWS\n"
         f"- 整批最多一条新闻帖，其余都用币\n"
-        f"- 候选里的「美股」是股票/ETF 代币（如 $ANTB、$SPCXB、$NVDAB、$QQQB），按盘面写，可联系美股科技情绪；不要编造未提供的财报或新闻\n"
+        f"- {STOCK_CONTEXT}\n"
         f"- {'至少 1 条从「美股」板块选，最多 2 条；本批其余帖子用加密币，尽量覆盖热门/主流/小币。' if has_stock else ''}\n"
         f"- 美股/ETF 代币优先看 ANTB、SPCXB、NVDAB、SOXLB、SOXSB、MSTRB 等（候选表有才写）；第一条若指定了具体美股代号就必须写它；每条只写一个主角币，不要编造开盘/收盘时间、财报或公司新闻\n"
         f"- 每条正文必须原样包含 $币种标签（如 $BTC），主角币至少出现一次；新闻格也要带一个相关的 $ 标签（如 $BTC/$ETH/$BNB），不能只写中文名\n"

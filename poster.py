@@ -308,6 +308,7 @@ def refill(state: dict, keys: dict[str, str], coins: list[dict], ref: dict) -> i
     except Exception:
         fresh_news = []
     made = 0
+    stock_rotation = int(state.get("stockRot", 0))
     for ai, acc in enumerate(keys):
         q = state.setdefault("drafts", {}).setdefault(acc, [])
         style = style_of(acc, keys)
@@ -323,7 +324,7 @@ def refill(state: dict, keys: dict[str, str], coins: list[dict], ref: dict) -> i
                     taken |= {d.get("coin") for d in other_q}
             # 候选池里给美股代币固定留位置，避免被高成交额的加密币挤出前 60
             stock_cands = [c for c in coins
-                           if c.get("sector") == "美股" and c["base"] not in taken][:8]
+                           if c.get("sector") == "美股" and c["base"] not in taken][:12]
             other_cands = [c for c in coins
                            if c.get("sector") != "美股" and c["base"] not in taken]
             cands = stock_cands + other_cands[:max(0, 60 - len(stock_cands))]
@@ -336,7 +337,8 @@ def refill(state: dict, keys: dict[str, str], coins: list[dict], ref: dict) -> i
                      if c.get("sector") == "美股" and c["base"] in STOCK_PRIORITY),
                     key=STOCK_PRIORITY.index,
                 )
-                focus = stock_avail[ai % len(stock_avail)] if stock_avail else None
+                focus = (stock_avail[(ai + stock_rotation) % len(stock_avail)]
+                         if stock_avail else None)
                 got = llm.generate_batch(cands, ref, style, need, recent_openers(), acc_news, focus)
                 for item in got:
                     q.append({"coin": item["coin"], "type": item["type"], "text": item["text"],
@@ -378,6 +380,7 @@ def refill(state: dict, keys: dict[str, str], coins: list[dict], ref: dict) -> i
                       "ts": datetime.now(TZ).isoformat(timespec="seconds")})
             state.setdefault("lastType", {})[acc] = ptype
             made += 1
+    state["stockRot"] = stock_rotation + 1
     if made:
         save_state(state)
     return made
