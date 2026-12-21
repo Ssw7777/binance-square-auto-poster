@@ -49,6 +49,22 @@ MAJORS = {"BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "LINK", "AVAX", "SUI
           "TON", "TRX", "DOT", "LTC", "BCH", "NEAR", "APT", "ARB", "OP", "PEPE"}
 MAJOR_RATIO = float(os.environ.get("SQ_MAJOR_RATIO", "0.7"))
 
+# Binance 的美股 / ETF 代币（symbol 以 B 结尾，但不要和 BNB / ARB 等加密币混淆）
+STOCKS = {
+    "ANTB", "SPCXB", "NVDAB", "SOXLB", "SOXSB", "MSTRB", "GOOGLB", "QQQB",
+    "TQQQB", "SQQQB", "SNDKB", "MUB", "CRCLB", "NBISB", "EWYB", "SNXXB",
+    "KORUB", "TSLAB", "INTCB", "ORCLB", "CRWVB", "SKHYB", "MINIMAXB",
+    "COINB", "MUUB", "BABAB", "AAPLB",
+}
+STOCK_RATIO = float(os.environ.get("SQ_STOCK_RATIO", "0.25"))
+STOCK_MIN_QV = float(os.environ.get("SQ_STOCK_MIN_QV", "1000000"))
+STOCK_PRIORITY = [
+    "ANTB", "SPCXB", "NVDAB", "SOXLB", "SOXSB", "MSTRB", "GOOGLB", "QQQB",
+    "SNDKB", "MUB", "CRCLB", "NBISB", "TSLAB", "EWYB", "SNXXB", "KORUB",
+    "INTCB", "ORCLB", "CRWVB", "SKHYB", "TQQQB", "SQQQB", "COINB", "MUUB",
+    "BABAB", "AAPLB",
+]
+
 
 def _acc_map(env_name: str) -> dict[str, int]:
     """解析形如 SQ_ACC_GAP="acct1=10800,acct2=5400" 的按账号配置。"""
@@ -71,6 +87,9 @@ ACC_QUEUE = _acc_map("SQ_ACC_QUEUE")
 
 def weighted_pick(pool: list[dict]) -> dict:
     """热门 + 主流优先：流量集中在有热度的标的，冷门币只留小比例。"""
+    stocks = [c for c in pool if c.get("sector") == "美股"]
+    if stocks and random.random() < STOCK_RATIO:
+        return random.choice(stocks)
     hot = [c for c in pool if c.get("hot")]
     majors = [c for c in pool if c["base"].upper() in MAJORS]
     if hot and random.random() < 0.5:
@@ -184,6 +203,7 @@ def _scan(data: list[dict], min_qv: float, lo: float, hi: float) -> tuple[list[d
         base = sym[:-4]
         if base in EXCLUDE_BASE or any(b in base for b in BAD_SUFFIX):
             continue
+        is_stock = base.upper() in STOCKS
         try:
             chg = float(d["priceChangePercent"])
             qv = float(d["quoteVolume"])
@@ -193,19 +213,20 @@ def _scan(data: list[dict], min_qv: float, lo: float, hi: float) -> tuple[list[d
             low = float(d["lowPrice"])
         except Exception:
             continue
-        if qv > 3_000_000:
+        if qv > 3_000_000 and not is_stock:
             all_chgs.append(chg)
         if base in ("BTC", "BNB"):
             ref[base] = chg
-        if qv < min_qv:
+        if qv < min_qv and not (is_stock and qv >= STOCK_MIN_QV):
             continue
-        # 主流币不受涨跌幅区间限制（BTC 经常只动 1%）
-        if base.upper() not in MAJORS and not (lo <= chg <= hi):
+        # 主流币 / 美股代币不受涨跌幅区间限制（BTC 经常只动 1%，美股波动通常更小）
+        if base.upper() not in MAJORS and not is_stock and not (lo <= chg <= hi):
             continue
         amp = ((high - low) / low * 100.0) if low > 0 else 0.0
         if is_stable(base, last, amp):
             continue
-        rows.append({"base": base, "sym": sym, "chg": chg, "qv": qv, "last": last, "cnt": cnt, "amp": amp})
+        rows.append({"base": base, "sym": sym, "chg": chg, "qv": qv, "last": last,
+                     "cnt": cnt, "amp": amp, "sector": "美股" if is_stock else "加密"})
     rows.sort(key=lambda r: -r["qv"])
     for i, r in enumerate(rows, 1):
         r["rank"] = i
@@ -228,7 +249,8 @@ def fetch_market() -> tuple[list[dict], dict]:
         rows, ref = _scan(data, min_qv, lo, hi)
         if len(rows) > len(best[0]):
             best = (rows, ref)
-        if len(rows) >= 20:
+        # 只统计加密币，避免美股代币把阈值抬满后错过更多加密候选
+        if sum(1 for r in rows if r.get("sector") != "美股") >= 20:
             break
     return best
 
@@ -299,12 +321,23 @@ def refill(state: dict, keys: dict[str, str], coins: list[dict], ref: dict) -> i
             for other_acc, other_q in state.get("drafts", {}).items():
                 if other_acc != acc:
                     taken |= {d.get("coin") for d in other_q}
-            cands = [c for c in coins[:60] if c["base"] not in taken]
+            # 候选池里给美股代币固定留位置，避免被高成交额的加密币挤出前 60
+            stock_cands = [c for c in coins
+                           if c.get("sector") == "美股" and c["base"] not in taken][:8]
+            other_cands = [c for c in coins
+                           if c.get("sector") != "美股" and c["base"] not in taken]
+            cands = stock_cands + other_cands[:max(0, 60 - len(stock_cands))]
             if not cands:
                 cands = coins[:60]   # 池子太小就允许跨号复用，不能空手
             if cands:
                 acc_news = [fresh_news[ai % len(fresh_news)]] if fresh_news else []
-                got = llm.generate_batch(cands, ref, style, need, recent_openers(), acc_news)
+                stock_avail = sorted(
+                    (c["base"] for c in cands
+                     if c.get("sector") == "美股" and c["base"] in STOCK_PRIORITY),
+                    key=STOCK_PRIORITY.index,
+                )
+                focus = stock_avail[ai % len(stock_avail)] if stock_avail else None
+                got = llm.generate_batch(cands, ref, style, need, recent_openers(), acc_news, focus)
                 for item in got:
                     q.append({"coin": item["coin"], "type": item["type"], "text": item["text"],
                               "ts": datetime.now(TZ).isoformat(timespec="seconds")})

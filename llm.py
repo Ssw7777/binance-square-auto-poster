@@ -126,6 +126,7 @@ def _clean(text: str) -> str:
     text = re.sub(r"\n[（(]?[^\n]{0,8}\d+\s*字[)）]?\s*$", "", text).strip()
     text = re.sub(r'^["\'“”「」]+|["\'“”「」]+$', "", text).strip()
     text = "\n".join(x for x in text.splitlines() if "不构成投资建议" not in x).strip()
+    text = "\n".join(x for x in text.splitlines() if not re.fullmatch(r"#\S{1,24}", x.strip())).strip()
     text = re.sub(r"^NEWS[：:，,\s]*", "", text)
     return normalize(text)
 
@@ -140,6 +141,9 @@ def _ok(text: str) -> bool:
     if re.search(r"\d+\s*字\s*[)）]?\s*$", text):
         return False
     if re.search(r"[¥￥]", text):
+        return False
+    # 中文帖里偶尔出现的英文填充词（如 fully），直接判不合格
+    if re.search(r"(?<![A-Za-z])[a-z]{3,}(?![A-Za-z])", text):
         return False
     return not any(w in text for w in BAN_WORDS)
 
@@ -156,11 +160,14 @@ def generate(coin: dict, ref: dict, style: str, ptype: str, recent_openers: list
         f"大盘：BTC {ref.get('BTC', 0):+.1f}%、BNB {ref.get('BNB', 0):+.1f}%，"
         f"上涨占比 {ref.get('up_pct', 0):.0f}%，中位数 {ref.get('median', 0):+.1f}%。"
     )
+    sector_note = ("这是美股/ETF 代币，按股票盘面讨论，可联系美股科技情绪；不要编造未提供的财报或新闻。\n"
+                   if coin.get("sector") == "美股" else "")
     user = (
         f"格式：{name} —— {desc}\n"
         f"字数 {lo}~{hi} 字；全篇最多 {budget} 个数字。\n"
         f"语气：{STYLE_DESC.get(style, STYLE_DESC['data'])}\n{FEWSHOT}\n"
         f"数据（只用这些）：{data}\n"
+        f"{sector_note}"
         f"必须在正文里原样写出 ${coin['base']}（带 $ 符号，这是可点击的币种标签，至少出现一次）。\n"
         f"别和这些开头像：{'；'.join(recent_openers[:4]) or '无'}\n"
         f"直接输出正文。"
@@ -178,16 +185,30 @@ def generate(coin: dict, ref: dict, style: str, ptype: str, recent_openers: list
     return text if _ok(text) else None
 
 
-def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: list[str], news: list[dict] | None = None) -> list[dict]:
+def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: list[str],
+                   news: list[dict] | None = None, focus: str | None = None) -> list[dict]:
     """一次调用写完半天的一批：先给每格指定格式/长度/数据预算，再让它按格填。"""
     key = _load_key()
     if not key or not coins or not _budget_ok():
         return []
 
+    # 给美股/ETF 代币固定留位置，避免被成交额更高的加密币挤出候选表
+    stock_coins = [c for c in coins if c.get("sector") == "美股"][:9]
+    other_coins = [c for c in coins if c.get("sector") != "美股"]
+    table_coins = stock_coins + other_coins[:max(0, 16 - len(stock_coins))]
+    has_stock = any(c.get("sector") == "美股" for c in table_coins)
+    table_syms = {c["base"].upper() for c in table_coins}
+    if focus and focus.upper() in table_syms:
+        focus = focus.upper()
+        table_coins = [next(c for c in table_coins if c["base"].upper() == focus)] + \
+                      [c for c in table_coins if c["base"].upper() != focus]
+    else:
+        focus = None
+
     table = "\n".join(
-        f"- {c['base']}: 涨{c['chg']:.1f}% 成交额{c['qv'] / 1e4:.0f}万 排名{c['rank']} "
+        f"- [{c.get('sector', '加密')}] {c['base']}: 涨{c['chg']:.1f}% 成交额{c['qv'] / 1e4:.0f}万 排名{c['rank']} "
         f"振幅{c.get('amp', 0):.1f}% 现价{_fmtp(c['last'])}"
-        for c in coins[:14]
+        for c in table_coins
     )
 
     # 每格指定格式：按账号错开起点，避免三个号撞同一格式
@@ -195,7 +216,12 @@ def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: lis
     slots = []
     for i in range(n):
         name, desc, (lo, hi), budget = FORMATS[(offset + i) % len(FORMATS)]
-        slots.append(f"{i + 1}) 格式「{name}」：{desc}"
+        if has_stock and i == 0:
+            stock_hint = (f"（这条必须写 ${focus}，美股板块）" if focus
+                          else "（这条必须从「美股」板块的候选里选）")
+        else:
+            stock_hint = ""
+        slots.append(f"{i + 1}) 格式「{name}」：{desc}{stock_hint}"
                      f"{'（这条从下面新闻里挑一条写，代号用 NEWS）' if name == '新闻点评' else ''}；"
                      f"必须 {lo}~{hi} 字，少于 {lo} 字算不合格；数字最多 {budget} 个")
     if news and n >= 4:
@@ -222,6 +248,9 @@ def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: lis
         f"硬要求：\n"
         f"- 除新闻格之外，{n} 条用不同币，不许重复；新闻格代号写 NEWS\n"
         f"- 整批最多一条新闻帖，其余都用币\n"
+        f"- 候选里的「美股」是股票/ETF 代币（如 $ANTB、$SPCXB、$NVDAB、$QQQB），按盘面写，可联系美股科技情绪；不要编造未提供的财报或新闻\n"
+        f"- {'至少 1 条从「美股」板块选，最多 2 条；本批其余帖子用加密币，尽量覆盖热门/主流/小币。' if has_stock else ''}\n"
+        f"- 美股/ETF 代币优先看 ANTB、SPCXB、NVDAB、SOXLB、SOXSB、MSTRB 等（候选表有才写）；第一条若指定了具体美股代号就必须写它；每条只写一个主角币，不要编造开盘/收盘时间、财报或公司新闻\n"
         f"- 每条正文必须原样包含 $币种标签（如 $BTC），主角币至少出现一次；新闻格也要带一个相关的 $ 标签（如 $BTC/$ETH/$BNB），不能只写中文名\n"
         f"- 每格字数必须落在区间内，宁多勿少；写不够就补一个具体观察或一句反问，别用套话凑字\n"
         f"- 有的格子不需要数字，就一个都别用\n"
@@ -247,8 +276,10 @@ def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: lis
     except Exception:
         return []
 
-    valid = {c["base"].upper() for c in coins[:14]} | {"NEWS"}
+    valid = {c["base"].upper() for c in table_coins} | {"NEWS"}
+    stock_syms = {c["base"].upper() for c in table_coins if c.get("sector") == "美股"}
     out: list[dict] = []
+    stock_count = 0
     for block in re.split(r"\n(?=###\s*\d+)", (raw or "").strip()):
         m = re.search(r"###\s*\d+\s*\n\s*\$?([A-Za-z0-9]{1,15})\s*\|\s*([^\n]*)", block)
         if not m:
@@ -262,6 +293,10 @@ def generate_batch(coins: list[dict], ref: dict, style: str, n: int, recent: lis
         fmt = (m.group(2) or "").strip()[:12] or "post"
         if "新闻" in fmt or fmt.upper() in ("NEWS", "NEWS点评"):
             sym = "NEWS"
+        if sym in stock_syms:
+            if stock_count >= 2:
+                continue
+            stock_count += 1
         if sym != "NEWS" and not re.search(rf"\${re.escape(sym)}(?![A-Za-z0-9])", body, re.I):
             continue
         out.append({"coin": sym, "type": fmt, "text": body})
